@@ -1,0 +1,15 @@
+[Unit]
+Description=Bird frame hub (reads BirdNET-Pi, serves the e-ink frame)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Runs as the same user as BirdNET-Pi so it can read birds.db. Change "pi" if your user differs.
+User=pi
+WorkingDirectory=/home/pi/birdframe
+ExecStart=/home/pi/birdframe/.venv/bin/birdframe -c /home/pi/birdframe/config.toml serve
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

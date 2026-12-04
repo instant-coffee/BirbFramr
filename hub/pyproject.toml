@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "birdframe-hub"
+version = "0.1.0"
+description = "Hub for a bird song e-ink frame: reads BirdNET-Pi detections and serves watercolour plates to an ESP32-S3 PhotoPainter."
+requires-python = ">=3.11"
+dependencies = ["pillow>=10.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+birdframe = "birdframe.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["birdframe*"]
+
+[tool.setuptools.package-data]
+birdframe = ["catalogue/*.json", "fonts/*"]

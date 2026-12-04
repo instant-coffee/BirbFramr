@@ -1,0 +1,160 @@
+# Bird frame firmware for the Waveshare ESP32-S3 PhotoPainter (7.3" Spectra E6, 800 x 480).
+#
+# The frame is deliberately simple. Every minute it asks the hub what to show (/frame.json).
+# When the picture id changes, it downloads /frame.png (already dithered to the six inks) and
+# refreshes the panel. All the bird logic lives on the hub, so most changes never need a reflash.
+#
+# Board support (power rails, display pins, I2C bus recovery) comes from the community ESPHome
+# package by Eden Nelson, verified on real hardware:
+#   https://github.com/EdenNelson/Waveshare-ESP32-S3-PhotoPainter
+#
+# Build and flash the first time over USB:   esphome run birdframe.yaml
+# After that, updates arrive over Wi-Fi (see firmware/README.md).
+
+substitutions:
+  name: birdframe
+  friendly_name: Bird Frame
+  # Bump this for every release you publish to the hub; the frame installs newer versions itself.
+  firmware_version: "0.1.0"
+  # The hub's address on your parents' network. A fixed IP is the most reliable choice.
+  hub_url: "http://birdhub.local:8080"
+  poll_interval: 60s
+  update_check_interval: 6h
+
+packages:
+  photopainter: github://edennelson/Waveshare-ESP32-S3-PhotoPainter/packages/waveshare-esp32-s3-photopainter.yaml@v1.0.0
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  project:
+    name: birdframe.photopainter
+    version: ${firmware_version}
+
+logger:
+  level: INFO
+
+wifi:
+  # Two networks, so the same build works on your bench and at your parents' house.
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 2
+    - ssid: !secret wifi2_ssid
+      password: !secret wifi2_password
+      priority: 1
+  # If the home Wi-Fi is missing or its password changes, the frame opens its own network
+  # "Bird Frame Setup". Join it from a phone and pick the new Wi-Fi on the page that appears.
+  ap:
+    ssid: "Bird Frame Setup"
+    password: !secret fallback_password
+
+captive_portal:
+
+ota:
+  # Updates from your laptop on the same network: esphome upload birdframe.yaml --device <ip>
+  - platform: esphome
+    password: !secret ota_password
+  # Updates the frame pulls from the hub by itself (see the update: block below).
+  - platform: http_request
+
+http_request:
+  verify_ssl: false # the hub is plain http on the home network
+  timeout: 30s
+
+globals:
+  # Id of the picture on the panel, and of the one being downloaded.
+  - id: shown_id
+    type: std::string
+    initial_value: '""'
+  - id: wanted_id
+    type: std::string
+    initial_value: '""'
+
+online_image:
+  - id: bird_image
+    url: ${hub_url}/frame.png
+    format: PNG
+    type: RGB565
+    on_download_finished:
+      then:
+        - lambda: |-
+            ESP_LOGI("birdframe", "Downloaded picture %s, refreshing panel", id(wanted_id).c_str());
+            id(shown_id) = id(wanted_id);
+        - component.update: photopainter_display
+    on_error:
+      then:
+        - logger.log:
+            level: WARN
+            format: "Picture download failed; will try again on the next poll"
+
+display:
+  - id: !extend photopainter_display
+    lambda: |-
+      it.fill(Color::WHITE);
+      it.image(0, 0, id(bird_image));
+
+script:
+  - id: check_hub
+    mode: single
+    then:
+      - if:
+          condition:
+            wifi.connected:
+          then:
+            - http_request.get:
+                url: ${hub_url}/frame.json
+                capture_response: true
+                max_response_buffer_size: 2048
+                on_response:
+                  then:
+                    - lambda: |-
+                        if (response->status_code != 200) {
+                          ESP_LOGW("birdframe", "Hub answered %d", response->status_code);
+                          return;
+                        }
+                        json::parse_json(body, [](JsonObject root) -> bool {
+                          if (!root["id"].is<const char *>()) {
+                            ESP_LOGI("birdframe", "Hub has no picture yet");
+                            return false;
+                          }
+                          id(wanted_id) = root["id"].as<std::string>();
+                          return true;
+                        });
+                    - if:
+                        condition:
+                          lambda: 'return !id(wanted_id).empty() && id(wanted_id) != id(shown_id);'
+                        then:
+                          - online_image.set_url:
+                              id: bird_image
+                              url: !lambda 'return std::string("${hub_url}/frame.png?v=") + id(wanted_id);'
+                on_error:
+                  then:
+                    - logger.log:
+                        level: WARN
+                        format: "Hub not reachable; keeping the current picture"
+
+interval:
+  - interval: ${poll_interval}
+    then:
+      - script.execute: check_hub
+
+binary_sensor:
+  # KEY button: fetch and redraw the current picture now.
+  - id: !extend photopainter_key_button
+    on_press:
+      then:
+        - lambda: 'id(shown_id) = "";'
+        - script.execute: check_hub
+
+update:
+  - platform: http_request
+    id: firmware_update
+    name: Firmware
+    source: ${hub_url}/firmware/manifest.json
+    update_interval: ${update_check_interval}
+    on_update_available:
+      then:
+        - logger.log: "New firmware on the hub; installing"
+        - update.perform:
+            id: firmware_update
