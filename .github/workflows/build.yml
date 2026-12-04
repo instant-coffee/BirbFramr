@@ -1,0 +1,43 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # Raspberry Pi OS Bookworm ships 3.11
+      - run: pip install -e "hub[test]"
+      - run: pytest -q
+        working-directory: hub
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/.esphome
+          key: esphome-2026.11.2-${{ hashFiles('firmware/birdframe.yaml') }}
+          restore-keys: esphome-2026.11.2-
+      - run: pip install esphome==2026.11.2
+      # Placeholder secrets: this build checks the firmware compiles. Builds for the real frame are
+      # made on your own machine with your own secrets.yaml.
+      - run: cp secrets.example.yaml secrets.yaml && esphome compile birdframe.yaml
+        working-directory: firmware
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-test-build
+          path: firmware/.esphome/build/birdframe/.pioenvs/birdframe/firmware*.bin
+          retention-days: 7
