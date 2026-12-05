@@ -3,7 +3,7 @@
 A postcard-sized colour e-ink frame that shows a vintage watercolour plate of the bird singing outside.
 When nothing has sung for an hour, it shows a native bird of Gabriola Island for the season.
 
-```
+``` typescript
 outdoor mic ──► Raspberry Pi "hub" ──────────────► ESP32-S3 PhotoPainter frame
                 BirdNET-Pi identifies the song     asks the hub every minute,
                 birdframe-hub picks the bird,      downloads the picture when it
